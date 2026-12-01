@@ -1,5 +1,8 @@
+from unittest.mock import patch
+
 import pytest
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import async_mock_service
 
@@ -543,3 +546,43 @@ async def test_plug_in_elsewhere_resolves_without_our_connector(hass, aioclient_
     assert hass.states.get("sensor.cdn31_start_status").state == "locating"
     await _report_tracker(hass)
     assert hass.states.get("sensor.cdn31_start_status").state == "away"
+
+
+async def _setup_ntfy(hass, mock):
+    """Point the notify option at an entity of Home Assistant's ntfy integration."""
+    er.async_get(hass).async_get_or_create("notify", "ntfy", "topic-1", suggested_object_id="mytopic")
+    publish = async_mock_service(hass, "ntfy", "publish")
+    clear = async_mock_service(hass, "ntfy", "clear")
+    set_world(hass)
+    entry = make_entry(hass, notify_service="notify.mytopic")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry, publish, clear
+
+
+async def test_ntfy_payment_button_and_clear(hass, aioclient_mock):
+    mock_api(aioclient_mock, start=PENDING_START, live_session=LIVE_AUTH)
+    entry, publish, clear = await _setup_ntfy(hass, aioclient_mock)
+    await _plug_in(hass, entry)
+    pay = publish[0].data
+    assert pay["title"] == "ScaleEV: payment needed" and pay["entity_id"] == "notify.mytopic"
+    assert pay["click"] == "https://checkout.example/pay" and pay["sequence_id"] == "scaleev_pay"
+    assert pay["actions"][0] == {"type": "view", "label": "Pay now", "url": "https://checkout.example/pay"}
+    assert pay["priority"] == 4 and "Station: CDN31" in pay["message"]
+    # Paying dismisses the payment notification; the "started" message replaces nothing.
+    assert [c.data["sequence_id"] for c in clear] == ["scaleev_pay"]
+    assert publish[-1].data["title"] == "ScaleEV: charging started" and "sequence_id" not in publish[-1].data
+    assert publish[-1].data["priority"] == 3
+
+
+async def test_ntfy_failure_falls_back_to_bell(hass, aioclient_mock):
+    mock_api(aioclient_mock, start=PENDING_START, live_session=LIVE_AUTH)
+    entry, publish, clear = await _setup_ntfy(hass, aioclient_mock)
+
+    async def boom(call):
+        raise RuntimeError("ntfy down")
+
+    hass.services.async_register("ntfy", "publish", boom)
+    with patch("custom_components.scaleev.charging.persistent_notification.async_create") as bell:
+        await _plug_in(hass, entry)
+    assert any("[Pay now](https://checkout.example/pay)" in c.args[1] for c in bell.call_args_list)
