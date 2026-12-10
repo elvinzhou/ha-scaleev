@@ -36,6 +36,12 @@ POLL_SECONDS = 10  # while waiting for payment authorization
 NO_PAYMENT_WAIT = 120  # seconds to wait for confirmation when no payment is needed
 PAID_STATUSES = ("authorized", "captured")
 UNPAID_STATUS = "pending"
+# Session statuses that mean the session is over. The live endpoint can keep
+# returning the last session after it ends; such a session is not in progress.
+# Compared in lower case with "-", "_" and spaces removed.
+FINISHED_SESSION_STATUSES = frozenset(
+    {"completed", "complete", "finished", "ended", "stopped", "cancelled", "canceled", "failed", "expired", "closed"}
+)
 # OCPP connector statuses (compared in lower case).
 CONNECTOR_FREE = "available"  # nothing plugged in
 CONNECTOR_WAITING = "preparing"  # a car is plugged in and no session is running
