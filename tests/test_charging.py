@@ -586,3 +586,17 @@ async def test_ntfy_failure_falls_back_to_bell(hass, aioclient_mock):
     with patch("custom_components.scaleev.charging.persistent_notification.async_create") as bell:
         await _plug_in(hass, entry)
     assert any("[Pay now](https://checkout.example/pay)" in c.args[1] for c in bell.call_args_list)
+
+
+@pytest.mark.parametrize("status", ["completed", "Completed", "COMPLETE", "stopped", "finished"])
+async def test_finished_session_is_not_in_progress(hass, aioclient_mock, status):
+    """ScaleEV keeps returning the last session after it ends; that must not block a start."""
+    finished = {**LIVE_AUTH, "id": "old", "status": status}
+    mock_api(aioclient_mock, start=PENDING_START, live_session=LIVE_AUTH, live_current=finished)
+    entry, notify = await _setup(hass, aioclient_mock)
+    assert hass.states.get("sensor.cdn31_session_status").state == "idle"
+    assert entry.runtime_data.coordinator.update_interval.total_seconds() == 120
+    await _plug_in(hass, entry)
+    assert len(_starts(aioclient_mock)) == 1
+    assert entry.runtime_data.status != "already_charging"
+    assert notify[0].data["title"] == "ScaleEV: payment needed"

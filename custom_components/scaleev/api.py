@@ -8,7 +8,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import NETWORK_HOST_SUFFIX, DEFAULT_API_BASE
+from .const import DEFAULT_API_BASE, FINISHED_SESSION_STATUSES, NETWORK_HOST_SUFFIX
 
 HEADERS = {"accept": "application/json", "ngrok-skip-browser-warning": "true"}
 
@@ -28,6 +28,14 @@ class StartResult:
     session_id: str
     checkout_url: str
     payment_status: str
+
+
+def session_finished(session: dict[str, Any]) -> bool:
+    """True if the session's status says it is over (completed, stopped, ...)."""
+    status = str(session.get("status") or "").lower()
+    for char in "-_ ":
+        status = status.replace(char, "")
+    return status in FINISHED_SESSION_STATUSES
 
 
 def parse_link(link: str) -> tuple[str, str | None]:
@@ -130,11 +138,18 @@ class ScaleEVClient:
         return await self._request("GET", f"/drivers/stations/{station_id}")
 
     async def async_live(self, session_id: str | None = None) -> dict[str, Any] | None:
-        """Current session, or a specific one; None when nothing is active."""
+        """Current session, or a specific one; None when nothing is active.
+
+        Without a session id, a session that has already finished counts as
+        nothing active: ScaleEV can keep returning the last one after it ends.
+        """
         path = "/drivers/charging/live"
         if session_id:
-            path += f"?sessionId={urllib.parse.quote(session_id)}"
-        return await self._request("GET", path)
+            return await self._request("GET", f"{path}?sessionId={urllib.parse.quote(session_id)}")
+        session = await self._request("GET", path)
+        if isinstance(session, dict) and session_finished(session):
+            return None
+        return session
 
     async def async_remote_start(
         self, station_id: str, connector_id: int, target_kwh: float
