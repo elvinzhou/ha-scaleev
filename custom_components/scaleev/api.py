@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any
@@ -46,6 +47,24 @@ def parse_link(link: str) -> tuple[str, str | None]:
         raise ValueError("no host")
     guess = DEFAULT_API_BASE if host.endswith(NETWORK_HOST_SUFFIX) else None
     return host.split(".")[0], guess
+
+
+_QR_PATH = re.compile(r"/stations/qr/([^/?#]+)")
+_SERIAL = re.compile(r"[A-Za-z0-9_-]{4,64}")
+
+
+def qr_serial_from_link(link: str) -> str | None:
+    """The serial number in a QR access link (.../stations/qr/<serial>), else None."""
+    match = _QR_PATH.search(urllib.parse.urlparse(link.strip()).path)
+    return urllib.parse.unquote(match.group(1)) if match else None
+
+
+def parse_qr(text: str) -> str | None:
+    """A QR access link or a bare charger serial number -> the serial number."""
+    text = text.strip()
+    if serial := qr_serial_from_link(text):
+        return serial
+    return text if _SERIAL.fullmatch(text) else None
 
 
 class ScaleEVClient:
@@ -136,6 +155,15 @@ class ScaleEVClient:
 
     async def async_station(self, station_id: str) -> dict[str, Any] | None:
         return await self._request("GET", f"/drivers/stations/{station_id}")
+
+    async def async_scan_station(self, serial: str) -> dict[str, Any]:
+        """Resolve a charger from its QR code (its serial number); works for private properties."""
+        data = await self._request("GET", f"/drivers/stations/scan/{urllib.parse.quote(serial, safe='')}")
+        if isinstance(data, dict) and isinstance(data.get("station"), dict):
+            data = data["station"]
+        if not isinstance(data, dict) or not data.get("id"):
+            raise ScaleEVError("Charger not found")
+        return data
 
     async def async_live(self, session_id: str | None = None) -> dict[str, Any] | None:
         """Current session, or a specific one; None when nothing is active.

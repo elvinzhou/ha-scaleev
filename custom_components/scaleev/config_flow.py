@@ -25,7 +25,7 @@ from homeassistant.helpers.selector import (
     TimeSelector,
 )
 
-from .api import ScaleEVAuthError, ScaleEVClient, ScaleEVError, parse_link
+from .api import ScaleEVAuthError, ScaleEVClient, ScaleEVError, parse_link, parse_qr, qr_serial_from_link
 from .const import (
     CONF_API_BASE,
     CONF_CABLE_SENSOR,
@@ -41,9 +41,11 @@ from .const import (
     CONF_NOTIFY_SERVICE,
     CONF_PASSWORD,
     CONF_PAY_TIMEOUT,
+    CONF_QR,
     CONF_RADIUS,
     CONF_STATION_ID,
     CONF_STATION_NAME,
+    CONF_STATION_SERIAL,
     CONF_TARGET_KWH,
     CONF_TENANT_SLUG,
     CONF_VEHICLE_TRACKER,
@@ -109,8 +111,23 @@ def _settings_errors(user_input: dict[str, Any], has_coordinates: bool) -> dict[
     return errors
 
 
+def _location_from_station(station: dict[str, Any]) -> dict[str, Any]:
+    """Location details carried by a scanned station (shape not guaranteed)."""
+    loc = station.get("location") if isinstance(station.get("location"), dict) else {}
+
+    def first(*values):
+        return next((v for v in values if v is not None), None)
+
+    return {
+        "id": first(loc.get("id"), station.get("locationId")) or "",
+        "name": first(loc.get("name"), station.get("locationName")) or "QR access",
+        "latitude": first(loc.get("latitude"), station.get("latitude")),
+        "longitude": first(loc.get("longitude"), station.get("longitude")),
+    }
+
+
 class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Link -> login -> location -> station -> settings."""
+    """Link -> login -> (location -> station | QR charger) -> settings."""
 
     VERSION = 1
 
@@ -127,6 +144,7 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
         self._stations: list[dict[str, Any]] = []
         self._station: dict[str, Any] = {}
         self._connector_id = 1
+        self._serial: str | None = None
 
     @staticmethod
     @callback
@@ -155,6 +173,7 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
                         self._api_base = api_base
                         self._slug = config["slug"]
                         self._network = config.get("appName") or config["slug"]
+                        self._serial = qr_serial_from_link(user_input[CONF_LINK])
                         return await self.async_step_login()
         schema = vol.Schema(
             {
@@ -177,7 +196,6 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             try:
                 login = await client.async_login()
-                self._locations = await client.async_locations()
             except ScaleEVAuthError:
                 errors["base"] = "invalid_auth"
             except ScaleEVError:
@@ -187,7 +205,23 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._email = user_input[CONF_EMAIL]
                 self._password = user_input[CONF_PASSWORD]
                 self._driver_id = login["driver"]["id"]
-                return await self.async_step_location()
+                if self._serial:  # signed in from a QR access link
+                    result, error = await self._scan(self._serial)
+                    if result is not None:
+                        return result
+                    if error == "invalid_auth":
+                        errors["base"] = error
+                    else:
+                        return self._qr_form({"base": error})
+                else:
+                    try:
+                        self._locations = await client.async_locations()
+                    except ScaleEVAuthError:
+                        errors["base"] = "invalid_auth"
+                    except ScaleEVError:
+                        self._locations = []  # private properties list nothing: ask for the QR link
+                    if not errors:
+                        return await self.async_step_location()
         schema = vol.Schema(
             {
                 vol.Required(CONF_EMAIL): TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL)),
@@ -201,7 +235,7 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
     # -- 3. location -------------------------------------------------------
     async def async_step_location(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if not self._locations:
-            return self.async_abort(reason="no_locations")
+            return self._qr_form()
         if user_input is None and len(self._locations) == 1:
             user_input = {CONF_LOCATION_ID: self._locations[0]["id"]}
         if user_input is not None:
@@ -254,6 +288,45 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema({vol.Required(CONF_CONNECTOR_ID): SelectSelector(SelectSelectorConfig(options=options))})
         return self.async_show_form(step_id="connector", data_schema=schema)
 
+    # -- 3b. QR access (private properties) --------------------------------
+    def _qr_form(self, errors: dict[str, str] | None = None) -> ConfigFlowResult:
+        schema = vol.Schema({vol.Required(CONF_QR): TextSelector()})
+        return self.async_show_form(
+            step_id="qr", data_schema=schema, errors=errors or {},
+            description_placeholders={"example": "https://yournetwork.scaleev.scaletech.xyz/stations/qr/AB1234"},
+        )
+
+    async def async_step_qr(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None:
+            return self._qr_form()
+        serial = parse_qr(user_input[CONF_QR])
+        if serial is None:
+            return self._qr_form({CONF_QR: "invalid_qr"})
+        result, error = await self._scan(serial)
+        if result is not None:
+            return result
+        return self._qr_form({CONF_QR: error or "qr_not_found"})
+
+    async def _scan(self, serial: str) -> tuple[ConfigFlowResult | None, str | None]:
+        """Resolve a charger from its QR serial and continue; or return the error key."""
+        try:
+            station = await self._client.async_scan_station(serial)
+        except ScaleEVAuthError:
+            return None, "invalid_auth"
+        except ScaleEVError:
+            return None, "qr_not_found"
+        self._serial = serial
+        self._stations = [station]
+        self._station = station
+        station.setdefault("name", serial)
+        self._location = _location_from_station(station)
+        connectors = station.get("connectors") or [{"connectorId": 1}]
+        station["connectors"] = connectors
+        if len(connectors) == 1:
+            self._connector_id = connectors[0]["connectorId"]
+            return await self._finish_station(), None
+        return await self.async_step_connector(), None
+
     async def _finish_station(self) -> ConfigFlowResult:
         await self.async_set_unique_id(f"{self._driver_id}_{self._station['id']}")
         self._abort_if_unique_id_configured()
@@ -280,6 +353,9 @@ class ScaleEVConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_LOCATION_LON: self._location.get("longitude"),
                     CONF_STATION_ID: self._station["id"],
                     CONF_STATION_NAME: self._station["name"],
+                    CONF_STATION_SERIAL: (
+                        self._station.get("serialNumber") or self._station.get("chargePointId") or self._serial or ""
+                    ),
                     CONF_CONNECTOR_ID: self._connector_id,
                 },
                 options=_options(user_input),
