@@ -103,8 +103,8 @@ async def test_scan_without_connectors_defaults_to_connector_1(hass, aioclient_m
 
 
 async def test_connector_status_falls_back_to_qr_lookup(hass, aioclient_mock):
-    """A private property can refuse /stations/{id}; the QR serial still gives the status."""
-    mock_api(aioclient_mock, station_error=403)
+    """A private property answers 404 on /stations/{id}; the QR serial still gives the status."""
+    mock_api(aioclient_mock, station_error=404)
     set_world(hass)
     entry = make_entry(hass)
     hass.config_entries.async_update_entry(entry, data={**entry.data, "station_serial": "QR123"})
@@ -115,7 +115,7 @@ async def test_connector_status_falls_back_to_qr_lookup(hass, aioclient_mock):
 
 
 async def test_setup_survives_when_station_cannot_be_read(hass, aioclient_mock):
-    mock_api(aioclient_mock, station_error=403, scan=False)
+    mock_api(aioclient_mock, station_error=404, scan=False)
     set_world(hass)
     entry = make_entry(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
