@@ -20,6 +20,8 @@ Settings → Devices & services → **Add integration** → **ScaleEV**, then:
 1. **Link:** paste any link from your charging network's web app (for example `https://yournetwork.scaleev.scaletech.xyz/map`). If the API address can't be worked out from the link, enter it in the optional field.
 2. **Log in** with your ScaleEV account.
 3. **Pick** the location, station and connector from lists.
+
+**QR-access-only properties:** some properties don't list their chargers to drivers and only work from the link on the charger's QR code (for example `https://yournetwork.scaleev.scaletech.xyz/stations/qr/AB1234`). Paste that link in step 1 instead and setup uses it to find the charger, skipping the lists. If your account lists no locations, setup asks for the QR link, or the charger's serial number, after you log in. If ScaleEV doesn't give coordinates for a QR charger, you'll be asked to pick a zone.
 4. **Settings:** target energy, cable sensor, vehicle tracker, radius, notify action and payment timeout. A zone is optional. Set the target to your vehicle's **usable battery capacity** so the session isn't cut short.
 
 Change any of the settings later with the integration's **Configure** button. Add the integration again for a second station or vehicle.

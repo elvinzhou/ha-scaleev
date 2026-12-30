@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import ScaleEVAuthError, ScaleEVClient, ScaleEVError
-from .const import CONF_CONNECTOR_ID, CONF_STATION_ID, DOMAIN
+from .const import CONF_CONNECTOR_ID, CONF_STATION_ID, CONF_STATION_SERIAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 IDLE_INTERVAL = timedelta(minutes=2)
@@ -29,7 +29,7 @@ class ScaleEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         entry = self.config_entry
         try:
             session = await self.client.async_live()
-            station = await self.client.async_station(entry.data[CONF_STATION_ID])
+            station = await self._async_station()
         except ScaleEVAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except ScaleEVError as err:
@@ -40,3 +40,24 @@ class ScaleEVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 status = connector.get("status")
         self.update_interval = ACTIVE_INTERVAL if session else IDLE_INTERVAL
         return {"session": session, "connector_status": status}
+
+    async def _async_station(self) -> dict[str, Any] | None:
+        """The station, by id or, for private properties that hide it, by its QR serial.
+
+        Only the connector status comes from here, so a failure is not fatal.
+        """
+        data = self.config_entry.data
+        try:
+            return await self.client.async_station(data[CONF_STATION_ID])
+        except ScaleEVAuthError:
+            raise
+        except ScaleEVError as err:
+            _LOGGER.debug("Station lookup by id failed: %s", err)
+        if serial := data.get(CONF_STATION_SERIAL):
+            try:
+                return await self.client.async_scan_station(serial)
+            except ScaleEVAuthError:
+                raise
+            except ScaleEVError as err:
+                _LOGGER.debug("Station lookup by QR serial failed: %s", err)
+        return None

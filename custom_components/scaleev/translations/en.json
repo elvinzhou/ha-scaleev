@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to your charging network",
-        "description": "Paste any link from your charging network's web app (for example {example}).",
+        "description": "Paste any link from your charging network's web app (for example {example}). If your property only allows QR access, paste the link from your charger's QR code instead.",
         "data": {
           "link": "Link",
           "api_base": "API base URL (only if setup can't work it out)"
@@ -61,6 +61,13 @@
         "data": {
           "password": "Password"
         }
+      },
+      "qr": {
+        "title": "Enter your charger's QR link",
+        "description": "This account has no listed charging locations, which is how properties that only allow QR access look. Paste the link from your charger's QR code (for example {example}) or the charger's serial number.",
+        "data": {
+          "qr": "QR link or serial number"
+        }
       }
     },
     "error": {
@@ -70,7 +77,9 @@
       "invalid_auth": "Email or password rejected.",
       "zone_required": "ScaleEV has no coordinates for this location, so choose a zone.",
       "window_incomplete": "Set both times, or leave both empty.",
-      "window_empty": "The two times must be different."
+      "window_empty": "The two times must be different.",
+      "qr_not_found": "No charger was found for that QR code, or this account can't use it.",
+      "invalid_qr": "That doesn't look like a QR link or serial number."
     },
     "abort": {
       "already_configured": "This station is already set up for this account.",

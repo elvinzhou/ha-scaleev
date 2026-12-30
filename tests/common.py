@@ -18,14 +18,26 @@ LIVE_AUTH = {"id": "sess-1", "status": "in-progress", "paymentStatus": "authoriz
              "totalCost": 0.9, "currency": "USD"}
 
 
-def mock_api(mock, *, start=None, live_session=None, live_current=None, locations=None, connector="Preparing"):
+def mock_api(mock, *, start=None, live_session=None, live_current=None, locations=None, connector="Preparing",
+             station_error=None, scan=True, locations_error=None):
     """Register the ScaleEV API on an aioclient_mock."""
     mock.get(f"{API}/public/tenants/demo/config", json={"success": True, "data": {"slug": "demo-net", "appName": "Demo Net"}})
     mock.post(f"{API}/drivers/auth/login", json=LOGIN)
-    mock.get(f"{API}/drivers/locations", json={"success": True, "data": locations or LOCATIONS})
+    if locations_error:
+        mock.get(f"{API}/drivers/locations", status=locations_error, json={"success": False, "message": "private"})
+    else:
+        mock.get(f"{API}/drivers/locations", json={"success": True, "data": LOCATIONS if locations is None else locations})
     mock.get(f"{API}/drivers/locations/loc-1/stations", json={"success": True, "data": STATIONS})
     station = {**STATIONS[0], "status": connector, "connectors": [{**STATIONS[0]["connectors"][0], "status": connector}]}
-    mock.get(f"{API}/drivers/stations/{STATION}", json={"success": True, "data": station})
+    if station_error:
+        mock.get(f"{API}/drivers/stations/{STATION}", status=station_error, json={"success": False, "message": "Station not found"})
+    else:
+        mock.get(f"{API}/drivers/stations/{STATION}", json={"success": True, "data": station})
+    if scan:
+        mock.get(f"{API}/drivers/stations/scan/QR123", json={"success": True, "data": {
+            **station, "serialNumber": "QR123", "latitude": None, "longitude": None,  # real shape: null at top level
+            "location": {"id": "loc-1", "name": "Cadence", "latitude": 37.634166, "longitude": -122.054248,
+                         "visibility": "private", "isShowOnScan": True}}})
     if start is not None:
         mock.post(f"{API}/drivers/charging/remote-start/{STATION}", json={"success": True, "data": start})
     if live_session is not None:
